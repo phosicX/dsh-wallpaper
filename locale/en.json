@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Wallpaper & theme",
+    "description": "Adds pure-color themes and image wallpapers to DSH. Choose a built-in palette or mix your own with live preview; add local images, folders, or image URLs; rotate wallpapers on a schedule with smooth crossfades. Panels can use plain, frosted, or liquid glass surfaces, with per-component controls for the sidebar, header, window bar, main content, composer, right panel, and menus and dialogs in an advanced panel. Entry: Settings → Wallpaper & theme. Light/dark mode and the official themes stay untouched and remain controlled in Settings → General → Appearance."
+  }
+}
