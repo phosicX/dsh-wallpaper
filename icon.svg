@@ -1,0 +1,28 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>dsh-wallpaper</title>
+  <defs>
+    <linearGradient id="dshwp-sky" x1="6" y1="6" x2="29" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4C8EF7"/>
+      <stop offset="1" stop-color="#1F4FB8"/>
+    </linearGradient>
+    <linearGradient id="dshwp-hill" x1="9" y1="17" x2="29" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#56D6B4"/>
+      <stop offset="1" stop-color="#0F8A78"/>
+    </linearGradient>
+    <linearGradient id="dshwp-glass" x1="23" y1="7" x2="30" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    </linearGradient>
+    <clipPath id="dshwp-card">
+      <rect x="4.5" y="6" width="27" height="24" rx="7"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#dshwp-card)">
+    <rect x="4.5" y="6" width="27" height="24" fill="url(#dshwp-sky)"/>
+    <circle cx="12.2" cy="12.9" r="2.7" fill="#FFD37A"/>
+    <path d="M4.5 30V23.9L11.6 16.2L17.5 22.4L21.3 18.2L31.5 28.2V30H4.5Z" fill="url(#dshwp-hill)"/>
+    <path d="M21.4 6H31.5V23.4C27.9 22.4 25.2 20.3 23.7 17.2C22.4 14.5 21.5 10.2 21.4 6Z" fill="url(#dshwp-glass)"/>
+    <path d="M25.3 10.2H28.1M26.7 8.8V11.6" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.92"/>
+  </g>
+  <rect x="4.5" y="6" width="27" height="24" rx="7" stroke="#0F172A" stroke-opacity="0.22" stroke-width="1"/>
+</svg>
