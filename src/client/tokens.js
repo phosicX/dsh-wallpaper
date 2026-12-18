@@ -76,6 +76,7 @@ export function buildThemeOverrides(snapshot) {
   tokens['--dswp-transition'] = same(`${wallpaper.slideshow.transitionMs}ms`)
   tokens['--dswp-wallpaper-size'] = same(fit.size)
   tokens['--dswp-wallpaper-repeat'] = same(fit.repeat)
+  tokens['--dswp-video-fit'] = same(wallpaper.fit === 'contain' ? 'contain' : 'cover')
   tokens['--dswp-wallpaper-filter'] = same(`brightness(${wallpaper.brightness})`)
 
   for (const id of COMPONENT_IDS) {

@@ -28,12 +28,29 @@ import {
   resolvePalette,
   sanitizePalette,
 } from './palettes.js'
-import { deleteRecord, listRecords, putRecord } from './db.js'
+import { deleteRecord, getRecord, listRecords, putRecord } from './db.js'
+import {
+  MAX_VIDEO_BYTES,
+  hasMatchingOptimizedCopy,
+  inspectVideo,
+  looksLikeVideoFile,
+  looksLikeVideoName,
+  preloadVideo,
+  resolveVideoSrc,
+  transcodeVideo,
+  videoOptimizationApplies,
+  videoQualityKey,
+} from './video.js'
 
 export const STORAGE_KEY = 'dsh-wallpaper.settings.v1'
 export const MAX_IMAGES = 120
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
 export const MAX_URL_LENGTH = 4096
+/** Playback-rate and optimization limits for video wallpapers. */
+export const VIDEO_RATE_RANGE = Object.freeze({ min: 0.25, max: 3, step: 0.05 })
+export const VIDEO_RESOLUTIONS = Object.freeze([1080, 720, 480])
+export const VIDEO_FPS_LIMITS = Object.freeze([30, 24, 15])
+export { MAX_VIDEO_BYTES }
 export const SLIDESHOW_INTERVALS = Object.freeze([10, 30, 60, 300, 900, 1800, 3600])
 export const TRANSITION_RANGE = Object.freeze({ min: 200, max: 2000, step: 100 })
 export const BRIGHTNESS_RANGE = Object.freeze({ min: 0.6, max: 1.3, step: 0.05 })
@@ -68,6 +85,7 @@ export function defaultSettings() {
       activeId: null,
       fit: 'cover',
       brightness: 1,
+      video: { playbackRate: 1, maxResolution: 0, maxFps: 0 },
       slideshow: { enabled: false, intervalSec: 30, shuffle: true, transitionMs: 900 },
     },
     effect: defaultEffectFor('frosted'),
@@ -87,6 +105,14 @@ function booleanOr(value, fallback) {
   return typeof value === 'boolean' ? value : fallback
 }
 
+function cleanPlaybackRate(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 1
+  const clamped = clamp(number, VIDEO_RATE_RANGE.min, VIDEO_RATE_RANGE.max)
+  const stepped = Math.round(clamped / VIDEO_RATE_RANGE.step) * VIDEO_RATE_RANGE.step
+  return Math.round(stepped * 100) / 100
+}
+
 /** Defensive normalisation for localStorage values written by older builds or hand edits. */
 export function normalizeSettings(raw) {
   const base = defaultSettings()
@@ -97,6 +123,9 @@ export function normalizeSettings(raw) {
     : OFFICIAL_PRESET_ID
   const wallpaper = source.wallpaper && typeof source.wallpaper === 'object' ? source.wallpaper : {}
   const slideshow = wallpaper.slideshow && typeof wallpaper.slideshow === 'object' ? wallpaper.slideshow : {}
+  const video = wallpaper.video && typeof wallpaper.video === 'object' ? wallpaper.video : {}
+  const videoResolution = Number(video.maxResolution)
+  const videoFps = Number(video.maxFps)
   const effect = source.effect && typeof source.effect === 'object' ? source.effect : {}
   const components = {}
   if (source.components && typeof source.components === 'object') {
@@ -124,6 +153,11 @@ export function normalizeSettings(raw) {
       brightness: Number.isFinite(brightness)
         ? clamp(brightness, BRIGHTNESS_RANGE.min, BRIGHTNESS_RANGE.max)
         : base.wallpaper.brightness,
+      video: {
+        playbackRate: cleanPlaybackRate(video.playbackRate),
+        maxResolution: VIDEO_RESOLUTIONS.includes(videoResolution) ? videoResolution : 0,
+        maxFps: VIDEO_FPS_LIMITS.includes(videoFps) ? videoFps : 0,
+      },
       slideshow: {
         enabled: booleanOr(slideshow.enabled, false),
         intervalSec: nearestInterval(slideshow.intervalSec),
@@ -148,18 +182,20 @@ function newId() {
   return `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
 }
 
-function looksLikeImage(file) {
+function mediaKindOf(file) {
   const type = typeof file?.type === 'string' ? file.type : ''
   const name = typeof file?.name === 'string' ? file.name : ''
-  return type.startsWith('image/') || IMAGE_EXTENSION.test(name)
+  if (type.startsWith('video/') || (!type.startsWith('image/') && looksLikeVideoFile(file))) return 'video'
+  if (type.startsWith('image/') || IMAGE_EXTENSION.test(name)) return 'image'
+  return null
 }
 
-function cleanName(path) {
+function cleanName(path, fallback = 'wallpaper') {
   const raw = String(path ?? '').split(/[?#]/)[0]
   const tail = raw.split(/[\\/]/).filter(Boolean).pop() || raw
   let decoded = tail
   try { decoded = decodeURIComponent(tail) } catch { /* keep the raw segment */ }
-  return (decoded || 'image').slice(0, 120)
+  return (decoded || fallback).slice(0, 120)
 }
 
 function probeImage(src) {
@@ -189,18 +225,35 @@ function probeImage(src) {
   })
 }
 
-function metaFromRecord(record, src, thumbSrc) {
+function optimizedMeta(record) {
+  const optimized = record.optimized
+  if (!optimized || typeof optimized !== 'object' || optimized.blob == null) return null
+  return {
+    width: Number(optimized.width) || 0,
+    height: Number(optimized.height) || 0,
+    maxResolution: Number(optimized.maxResolution) || 0,
+    maxFps: Number(optimized.maxFps) || 0,
+    mimeType: typeof optimized.mimeType === 'string' ? optimized.mimeType : '',
+  }
+}
+
+function metaFromRecord(record, src, thumbSrc, optimizedSrc = null) {
+  const media = record.media === 'video' ? 'video' : 'image'
   return {
     id: record.id,
     name: record.name,
     path: record.path ?? record.name,
     kind: record.kind === 'url' ? 'url' : record.kind === 'folder' ? 'folder' : 'file',
+    media,
     size: Number(record.size) || 0,
     width: Number(record.width) || 0,
     height: Number(record.height) || 0,
+    duration: Number(record.duration) || 0,
     addedAt: Number(record.addedAt) || 0,
     src,
-    thumbSrc: thumbSrc ?? src,
+    thumbSrc: thumbSrc ?? (media === 'image' ? src : null),
+    optimizedSrc: media === 'video' && optimizedSrc !== null ? optimizedSrc : null,
+    optimized: media === 'video' ? optimizedMeta(record) : null,
   }
 }
 
@@ -271,6 +324,27 @@ async function createThumbnail(src, width, height, decoded = null) {
   }
 }
 
+/**
+ * Read a video URL's metadata and try to capture a poster frame. The poster
+ * needs CORS permission because it is drawn to a canvas; failing to obtain it
+ * must not reject a URL that can still play as a video.
+ */
+async function probeVideoUrl(raw) {
+  const info = await inspectVideo(raw, { thumbnail: false })
+  let thumb = null
+  try {
+    const preview = await inspectVideo(raw, {
+      thumbnail: true,
+      crossOrigin: true,
+      timeoutMs: 5000,
+    })
+    thumb = preview.thumb
+  } catch {
+    thumb = null
+  }
+  return { ...info, thumb }
+}
+
 export class WallpaperStore {
   constructor(storage = null) {
     if (storage === null && typeof window !== 'undefined') {
@@ -281,11 +355,18 @@ export class WallpaperStore {
     this.listeners = new Set()
     this.objectUrls = new Map()
     this.revokeTimers = new Set()
+    this.pendingRevokes = new Set()
     this.preloads = new Map()
     this.disposed = false
     this.overlayVisible = false
     this.cancelRequested = false
     this.selectionEpoch = 0
+    // Video optimization is started from a microtask after a state change so a
+    // state publish never re-enters itself synchronously.
+    this.activeTranscode = null
+    this.optimizeScheduled = false
+    this.optimizeForced = false
+    this.optimizeSuppressed = new Set()
     this.snapshot = {
       settings: this.readSettings(),
       images: [],
@@ -293,8 +374,10 @@ export class WallpaperStore {
       scheme: 'light',
       layers: freshLayers(),
       activeImage: null,
+      activeVideoSrc: null,
       wallpaperActive: false,
       importing: null,
+      transcode: null,
       notice: null,
       advancing: false,
     }
@@ -328,15 +411,42 @@ export class WallpaperStore {
   dispose() {
     this.disposed = true
     this.listeners.clear()
+    if (this.activeTranscode !== null) {
+      const state = this.activeTranscode
+      this.activeTranscode = null
+      try { state.controller.abort() } catch { /* the encoder is already stopping */ }
+    }
     for (const timer of this.revokeTimers) clearTimeout(timer)
     this.revokeTimers.clear()
     for (const entry of this.objectUrls.values()) {
-      URL.revokeObjectURL(entry.src)
-      if (entry.thumbSrc !== entry.src) URL.revokeObjectURL(entry.thumbSrc)
+      this.revokeEntry(entry)
     }
     this.objectUrls.clear()
+    for (const url of this.pendingRevokes) URL.revokeObjectURL(url)
+    this.pendingRevokes.clear()
     this.preloads.clear()
     this.cancelRequested = true
+  }
+
+  revokeEntry(entry) {
+    const urls = new Set([entry.src, entry.thumbSrc, entry.optimizedSrc])
+    for (const url of urls) {
+      if (typeof url === 'string' && url.startsWith('blob:')) {
+        try { URL.revokeObjectURL(url) } catch { /* already revoked */ }
+      }
+    }
+  }
+
+  /** Revoke one object URL after a transition without disturbing newer URLs. */
+  revokeObjectUrlLater(url, delayMs = 1500) {
+    if (typeof url !== 'string' || !url.startsWith('blob:')) return
+    this.pendingRevokes.add(url)
+    const timer = setTimeout(() => {
+      this.revokeTimers.delete(timer)
+      this.pendingRevokes.delete(url)
+      try { URL.revokeObjectURL(url) } catch { /* already revoked */ }
+    }, delayMs)
+    this.revokeTimers.add(timer)
   }
 
   readSettings() {
@@ -374,17 +484,24 @@ export class WallpaperStore {
     const activeImage = next.images.find((image) => image.id === next.settings.wallpaper.activeId) ?? null
     next.activeImage = activeImage
     next.wallpaperActive = next.settings.wallpaper.enabled && activeImage !== null
+    next.activeVideoSrc = resolveVideoSrc(activeImage, next.settings.wallpaper.video)
     this.snapshot = next
     for (const listener of [...this.listeners]) {
       try { listener() } catch (error) { console.error('[dsh-wallpaper] subscriber failed', error) }
     }
+    this.queueOptimize()
   }
 
   nextLayers(settings, images) {
     const active = settings.wallpaper.enabled
       ? images.find((image) => image.id === settings.wallpaper.activeId) ?? null
       : null
-    const target = active?.src ?? null
+    // A video is painted by its own DOM layer; the CSS layer keeps its poster
+    // as the opaque base so switching between images and videos can crossfade
+    // without exposing the page background.
+    const target = active?.media === 'video'
+      ? (active.thumbSrc ?? null)
+      : (active?.src ?? null)
     const current = this.snapshot.layers ?? EMPTY_LAYERS
     if (target === null) {
       this.overlayVisible = false
@@ -439,6 +556,176 @@ export class WallpaperStore {
 
   cancelImport = () => {
     this.cancelRequested = true
+  }
+
+  /**
+   * Queue the video-optimization check for after the current state publish.
+   * The preview and video layer see the new settings first; encoding only
+   * starts when the active wallpaper is a local video and the requested
+   * quality is lower than "original".
+   */
+  queueOptimize(force = false) {
+    if (this.disposed) return
+    if (force) this.optimizeForced = true
+    if (this.optimizeScheduled) return
+    this.optimizeScheduled = true
+    const run = () => {
+      this.optimizeScheduled = false
+      if (this.disposed) return
+      const forced = this.optimizeForced
+      this.optimizeForced = false
+      this.maybeOptimize(forced)
+    }
+    if (typeof queueMicrotask === 'function') queueMicrotask(run)
+    else Promise.resolve().then(run)
+  }
+
+  maybeOptimize(force = false) {
+    const state = this.snapshot
+    const image = state.activeImage
+    const video = state.settings.wallpaper.video
+    const wanted = image !== null && videoOptimizationApplies(image, video)
+    const active = this.activeTranscode
+    if (!wanted || hasMatchingOptimizedCopy(image, video)) {
+      if (active !== null) this.cancelActiveTranscode(false)
+      return
+    }
+    const quality = videoQualityKey(video)
+    if (active !== null) {
+      if (active.imageId === image.id && active.key === quality) return
+      this.cancelActiveTranscode(false)
+    }
+    const suppressionKey = `${image.id}|${quality}`
+    if (!force && this.optimizeSuppressed.has(suppressionKey)) return
+    this.startOptimize(image, video)
+  }
+
+  startOptimize(image, video) {
+    const quality = videoQualityKey(video)
+    const suppressionKey = `${image.id}|${quality}`
+    this.optimizeSuppressed.delete(suppressionKey)
+    let controller
+    try {
+      controller = new AbortController()
+    } catch {
+      controller = { signal: undefined, abort() {} }
+    }
+    const state = {
+      imageId: image.id,
+      key: quality,
+      controller,
+      lastPublish: 0,
+    }
+    this.activeTranscode = state
+    this.publish({ transcode: { imageId: image.id, key: quality, progress: 0 } })
+    void this.runOptimize(image, video, state)
+  }
+
+  async runOptimize(image, video, state) {
+    const total = Number(image.duration) || 0
+    try {
+      const result = await transcodeVideo({
+        src: image.src,
+        width: image.width,
+        height: image.height,
+        duration: total,
+        maxResolution: Number(video.maxResolution) || 0,
+        maxFps: Number(video.maxFps) || 0,
+        signal: state.controller.signal,
+        onProgress: (mediaTime, duration) => {
+          if (this.disposed || this.activeTranscode !== state) return
+          const length = Number(duration) || total
+          const progress = length > 0 ? Math.min(1, Math.max(0, mediaTime / length)) : 0
+          const now = Date.now()
+          if (progress >= 1 || now - state.lastPublish >= 150) {
+            state.lastPublish = now
+            this.publish({
+              transcode: { imageId: state.imageId, key: state.key, progress },
+            })
+          }
+        },
+      })
+      if (this.disposed || this.activeTranscode !== state) return
+      if (!this.snapshot.images.some((item) => item.id === image.id)) return
+      const record = await getRecord(image.id)
+      if (this.disposed || this.activeTranscode !== state) return
+      if (!record || record.media !== 'video' || record.kind === 'url' || record.blob == null) {
+        throw new Error('The video record changed during conversion')
+      }
+      const optimized = {
+        blob: result.blob,
+        width: result.width,
+        height: result.height,
+        duration: result.duration,
+        maxResolution: Number(video.maxResolution) || 0,
+        maxFps: result.maxFps,
+        mimeType: result.mimeType,
+        size: result.blob.size,
+        addedAt: Date.now(),
+      }
+      const nextRecord = { ...record, optimized }
+      await putRecord(nextRecord)
+      if (this.disposed || this.activeTranscode !== state) return
+      if (!this.snapshot.images.some((item) => item.id === image.id)) {
+        // The wallpaper was removed while the optimized blob was being saved;
+        // make sure that save cannot resurrect it on the next page load.
+        try { await deleteRecord(image.id) } catch { /* best effort */ }
+        return
+      }
+      const optimizedSrc = URL.createObjectURL(result.blob)
+      const entry = this.objectUrls.get(image.id)
+      const oldOptimized = entry?.optimizedSrc ?? null
+      if (entry === undefined) {
+        this.objectUrls.set(image.id, { src: image.src, thumbSrc: image.thumbSrc, optimizedSrc })
+      } else {
+        entry.optimizedSrc = optimizedSrc
+      }
+      const images = this.snapshot.images.map((item) => (
+        item.id === image.id
+          ? metaFromRecord(nextRecord, item.src, item.thumbSrc, optimizedSrc)
+          : item
+      ))
+      this.activeTranscode = null
+      this.publish({ transcode: null, images })
+      if (oldOptimized !== null && oldOptimized !== optimizedSrc) {
+        this.revokeObjectUrlLater(
+          oldOptimized,
+          Math.max(1500, this.snapshot.settings.wallpaper.slideshow.transitionMs + 500),
+        )
+      }
+    } catch (error) {
+      if (this.disposed || this.activeTranscode !== state) return
+      this.activeTranscode = null
+      this.optimizeSuppressed.add(`${state.imageId}|${state.key}`)
+      console.warn('[dsh-wallpaper] could not build an optimized video', error)
+      this.publish({
+        transcode: null,
+        notice: { code: 'optimizeFailed', tone: 'error' },
+      })
+    }
+  }
+
+  cancelActiveTranscode(user = false) {
+    const state = this.activeTranscode
+    if (state === null) return
+    this.activeTranscode = null
+    try { state.controller.abort() } catch { /* the encoder is already stopping */ }
+    if (user) this.optimizeSuppressed.add(`${state.imageId}|${state.key}`)
+    if (!this.disposed) {
+      this.publish({
+        transcode: null,
+        ...(user ? { notice: { code: 'optimizeCancelled', tone: 'info' } } : {}),
+      })
+    }
+  }
+
+  cancelTranscode = () => {
+    this.cancelActiveTranscode(true)
+  }
+
+  optimizeActiveVideo = () => {
+    if (this.disposed) return
+    this.queueOptimize(true)
   }
 
   commitSettings(nextSettings, extra = {}) {
@@ -503,17 +790,31 @@ export class WallpaperStore {
         .sort((left, right) => (Number(left.addedAt) || 0) - (Number(right.addedAt) || 0))
       const images = []
       for (const record of usable) {
-        if (record.kind === 'url') {
-          images.push(metaFromRecord(record, record.url))
-          continue
-        }
         try {
+          const media = record.media === 'video' ? 'video' : 'image'
+          let thumbSrc = null
+          if (record.thumb != null) {
+            try { thumbSrc = URL.createObjectURL(record.thumb) } catch { thumbSrc = null }
+          }
+          if (record.kind === 'url') {
+            if (thumbSrc !== null) {
+              this.objectUrls.set(record.id, { src: null, thumbSrc, optimizedSrc: null })
+            }
+            images.push(metaFromRecord(record, record.url, thumbSrc, null))
+            continue
+          }
           const src = URL.createObjectURL(record.blob)
-          const thumbSrc = record.thumb != null ? URL.createObjectURL(record.thumb) : src
-          this.objectUrls.set(record.id, { src, thumbSrc })
-          images.push(metaFromRecord(record, src, thumbSrc))
+          let optimizedSrc = null
+          if (media === 'video' && record.optimized?.blob != null) {
+            try { optimizedSrc = URL.createObjectURL(record.optimized.blob) } catch { optimizedSrc = null }
+          }
+          // Legacy image records without a thumbnail fall back to the original.
+          // Videos never use the video blob as an <img> source.
+          const displayThumb = thumbSrc ?? (media === 'image' ? src : null)
+          this.objectUrls.set(record.id, { src, thumbSrc: displayThumb, optimizedSrc })
+          images.push(metaFromRecord(record, src, displayThumb, optimizedSrc))
         } catch (error) {
-          console.warn('[dsh-wallpaper] skipped an unreadable local image record', error)
+          console.warn('[dsh-wallpaper] skipped an unreadable wallpaper record', error)
         }
       }
       this.setImages(images, { imagesReady: true })
@@ -529,8 +830,7 @@ export class WallpaperStore {
     const timer = setTimeout(() => {
       this.revokeTimers.delete(timer)
       if (this.objectUrls.get(id) === entry) {
-        URL.revokeObjectURL(entry.src)
-        if (entry.thumbSrc !== entry.src) URL.revokeObjectURL(entry.thumbSrc)
+        this.revokeEntry(entry)
         this.objectUrls.delete(id)
       }
     }, delayMs)
@@ -544,8 +844,12 @@ export class WallpaperStore {
   async addFiles(fileList, kind = 'file') {
     if (this.disposed || this.snapshot.importing !== null) return
     const all = Array.from(fileList ?? [])
-    const imageFiles = all.filter(looksLikeImage)
-    if (imageFiles.length === 0) {
+    const mediaFiles = []
+    for (const file of all) {
+      const media = mediaKindOf(file)
+      if (media !== null) mediaFiles.push({ file, media })
+    }
+    if (mediaFiles.length === 0) {
       this.publish({ notice: { code: 'noImagesFound', tone: 'info' } })
       return
     }
@@ -554,13 +858,15 @@ export class WallpaperStore {
       this.publish({ notice: { code: 'limitReached', tone: 'info', params: { max: MAX_IMAGES } } })
       return
     }
-    const candidates = imageFiles.slice(0, remaining)
-    const overflow = imageFiles.length - candidates.length
+    const candidates = mediaFiles.slice(0, remaining)
+    const overflow = mediaFiles.length - candidates.length
     let skipped = overflow
     let failed = 0
     let added = 0
     const existingKeys = new Set(
-      this.snapshot.images.filter((image) => image.kind !== 'url').map((image) => `${image.name}|${image.size}`),
+      this.snapshot.images
+        .filter((image) => image.kind !== 'url')
+        .map((image) => `${image.media ?? 'image'}|${image.name}|${image.size}`),
     )
     const addedImages = []
     const total = candidates.length
@@ -570,14 +876,14 @@ export class WallpaperStore {
     for (let index = 0; index < candidates.length; index += 1) {
       if (this.disposed) return
       if (this.cancelRequested) break
-      const file = candidates[index]
-      const key = `${file.name}|${file.size}`
+      const { file, media } = candidates[index]
+      const key = `${media}|${file.name}|${file.size}`
       if (existingKeys.has(key)) {
         skipped += 1
         this.updateImportProgress(index + 1, total, 'files')
         continue
       }
-      if (file.size > MAX_FILE_BYTES) {
+      if (file.size > (media === 'video' ? MAX_VIDEO_BYTES : MAX_FILE_BYTES)) {
         skipped += 1
         this.updateImportProgress(index + 1, total, 'files')
         continue
@@ -585,7 +891,17 @@ export class WallpaperStore {
       let src = null
       try {
         src = URL.createObjectURL(file)
-        const info = await probeImage(src)
+        let info
+        let thumb = null
+        if (media === 'video') {
+          info = await inspectVideo(src, { thumbnail: true, resolveDuration: true })
+          thumb = info.thumb
+        } else {
+          info = await probeImage(src)
+          // Downscale before persisting so the gallery never decodes the full
+          // photo; the wallpaper keeps the original blob for full quality.
+          thumb = await createThumbnail(src, info.width, info.height, info.image)
+        }
         if (this.disposed) {
           URL.revokeObjectURL(src)
           return
@@ -595,26 +911,17 @@ export class WallpaperStore {
           break
         }
         const path = kind === 'folder' ? (file.webkitRelativePath || file.name) : file.name
-        // Downscale before persisting so the gallery never decodes the full
-        // photo; the wallpaper keeps the original blob for full quality.
-        const thumb = await createThumbnail(src, info.width, info.height, info.image)
-        if (this.disposed) {
-          URL.revokeObjectURL(src)
-          return
-        }
-        if (this.cancelRequested) {
-          URL.revokeObjectURL(src)
-          break
-        }
         const record = {
           id: newId(),
-          name: cleanName(path),
+          name: cleanName(path, media),
           path,
           kind: kind === 'folder' ? 'folder' : 'file',
+          media,
           size: file.size,
           type: file.type || '',
           width: info.width,
           height: info.height,
+          duration: media === 'video' ? (Number(info.duration) || 0) : 0,
           addedAt: Date.now(),
           ...(thumb === null ? {} : { thumb }),
           blob: file,
@@ -624,14 +931,15 @@ export class WallpaperStore {
           URL.revokeObjectURL(src)
           return
         }
-        const thumbSrc = thumb === null ? src : URL.createObjectURL(thumb)
-        this.objectUrls.set(record.id, { src, thumbSrc })
+        const storedThumbSrc = thumb === null ? null : URL.createObjectURL(thumb)
+        const thumbSrc = storedThumbSrc ?? (media === 'image' ? src : null)
+        this.objectUrls.set(record.id, { src, thumbSrc, optimizedSrc: null })
         addedImages.push(metaFromRecord(record, src, thumbSrc))
         existingKeys.add(key)
         added += 1
       } catch (error) {
         if (src !== null) URL.revokeObjectURL(src)
-        console.warn('[dsh-wallpaper] could not add an image', error)
+        console.warn('[dsh-wallpaper] could not add a wallpaper file', error)
         failed += 1
       }
       this.updateImportProgress(index + 1, total, 'files')
@@ -682,9 +990,30 @@ export class WallpaperStore {
       return false
     }
     this.publish({ importing: { done: 0, total: 1, mode: 'url' }, notice: null })
-    let info
+    let media = 'image'
+    let info = null
+    let thumb = null
+    const preferVideo = looksLikeVideoName(parsed.pathname)
     try {
-      info = await probeImage(raw)
+      if (preferVideo) {
+        try {
+          info = await probeVideoUrl(raw)
+          media = 'video'
+          thumb = info.thumb
+        } catch {
+          info = await probeImage(raw)
+          media = 'image'
+        }
+      } else {
+        try {
+          info = await probeImage(raw)
+          media = 'image'
+        } catch {
+          info = await probeVideoUrl(raw)
+          media = 'video'
+          thumb = info.thumb
+        }
+      }
     } catch (error) {
       console.warn('[dsh-wallpaper] could not load a wallpaper URL', error)
       if (!this.disposed) this.publish({ importing: null, notice: { code: 'urlFailed', tone: 'error' } })
@@ -692,17 +1021,20 @@ export class WallpaperStore {
     }
     if (this.disposed) return false
     const urlTail = parsed.pathname.split('/').filter(Boolean).pop()
-    const name = urlTail ? cleanName(urlTail) : parsed.hostname
+    const name = urlTail ? cleanName(urlTail, media) : parsed.hostname
     const record = {
       id: newId(),
       name,
       path: raw,
       kind: 'url',
+      media,
       size: 0,
       type: '',
       width: info.width,
       height: info.height,
+      duration: media === 'video' ? (Number(info.duration) || 0) : 0,
       addedAt: Date.now(),
+      ...(thumb === null ? {} : { thumb }),
       url: raw,
     }
     try {
@@ -713,7 +1045,16 @@ export class WallpaperStore {
       return false
     }
     if (this.disposed) return false
-    const image = metaFromRecord(record, raw, raw)
+    let thumbSrc = null
+    if (thumb !== null) {
+      try {
+        thumbSrc = URL.createObjectURL(thumb)
+        this.objectUrls.set(record.id, { src: null, thumbSrc, optimizedSrc: null })
+      } catch {
+        thumbSrc = null
+      }
+    }
+    const image = metaFromRecord(record, raw, thumbSrc, null)
     this.setImages([...this.snapshot.images, image], {
       importing: null,
       notice: { code: 'urlAdded', tone: 'info', params: { name } },
@@ -760,8 +1101,7 @@ export class WallpaperStore {
     for (const image of images) {
       const entry = this.objectUrls.get(image.id)
       if (entry !== undefined) {
-        URL.revokeObjectURL(entry.src)
-        if (entry.thumbSrc !== entry.src) URL.revokeObjectURL(entry.thumbSrc)
+        this.revokeEntry(entry)
         this.objectUrls.delete(image.id)
       }
     }
@@ -807,7 +1147,11 @@ export class WallpaperStore {
     if (target === undefined) return
     this.publish({ advancing: true })
     try {
-      await this.preloadImage(target.src)
+      const source = target.media === 'video'
+        ? resolveVideoSrc(target, start.wallpaper.video)
+        : target.src
+      if (target.media === 'video') await preloadVideo(source)
+      else await this.preloadImage(source)
       if (this.disposed) return
       const now = this.snapshot
       const stillExists = now.images.some((image) => image.id === target.id)
@@ -851,6 +1195,39 @@ export class WallpaperStore {
       let slideshow = { ...settings.wallpaper.slideshow, ...patch }
       if (patch?.enabled === true && this.snapshot.images.length < 2) slideshow = { ...slideshow, enabled: false }
       return { ...settings, wallpaper: { ...settings.wallpaper, slideshow } }
+    })
+  }
+
+  setVideoPlaybackRate(value) {
+    const playbackRate = cleanPlaybackRate(value)
+    if (this.snapshot.settings.wallpaper.video.playbackRate === playbackRate) return
+    this.updateSettings((settings) => ({
+      ...settings,
+      wallpaper: {
+        ...settings.wallpaper,
+        video: { ...settings.wallpaper.video, playbackRate },
+      },
+    }))
+  }
+
+  setVideoQuality(patch) {
+    if (!patch || typeof patch !== 'object') return
+    this.updateSettings((settings) => {
+      const current = settings.wallpaper.video
+      const next = { ...current }
+      if ('maxResolution' in patch) {
+        const value = Number(patch.maxResolution)
+        if (value === 0 || VIDEO_RESOLUTIONS.includes(value)) next.maxResolution = value
+      }
+      if ('maxFps' in patch) {
+        const value = Number(patch.maxFps)
+        if (value === 0 || VIDEO_FPS_LIMITS.includes(value)) next.maxFps = value
+      }
+      if (next.maxResolution === current.maxResolution && next.maxFps === current.maxFps) return settings
+      return {
+        ...settings,
+        wallpaper: { ...settings.wallpaper, video: next },
+      }
     })
   }
 

@@ -1,8 +1,8 @@
 {
   "name": "dsh-wallpaper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Pure-color theme presets and image wallpapers with frosted and liquid glass surfaces for DeepSeek Harness.",
+  "description": "Pure-color theme presets and image or video wallpapers with frosted and liquid glass surfaces for DeepSeek Harness.",
   "type": "module",
   "main": "./index.js",
   "icon": "./icon.svg",
@@ -20,6 +20,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "dsh": {
@@ -37,7 +38,7 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.3.0-rc.3"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

@@ -35,7 +35,14 @@ function settingsWith({ theme, effect, wallpaper, components, tab }) {
     ...(effect === undefined ? {} : { effect: { ...base.effect, ...effect } }),
     ...(wallpaper === undefined
       ? {}
-      : { wallpaper: { ...base.wallpaper, ...wallpaper, slideshow: { ...base.wallpaper.slideshow, ...(wallpaper.slideshow ?? {}) } } }),
+      : {
+        wallpaper: {
+          ...base.wallpaper,
+          ...wallpaper,
+          video: { ...base.wallpaper.video, ...(wallpaper.video ?? {}) },
+          slideshow: { ...base.wallpaper.slideshow, ...(wallpaper.slideshow ?? {}) },
+        },
+      }),
     ...(components === undefined ? {} : { components }),
     ...(tab === undefined ? {} : { ui: { tab } }),
   })
@@ -66,6 +73,23 @@ const sampleImages = [
   },
 ]
 
+const sampleVideo = {
+  id: 'v',
+  name: 'night-sky.webm',
+  path: 'https://example.com/videos/night-sky.webm',
+  kind: 'url',
+  media: 'video',
+  size: 0,
+  width: 1920,
+  height: 1080,
+  duration: 18,
+  addedAt: 3,
+  src: 'https://example.com/videos/night-sky.webm',
+  thumbSrc: null,
+  optimizedSrc: null,
+  optimized: null,
+}
+
 function snapshot(settings, patch = {}) {
   const images = patch.images ?? []
   const activeImage = images.find((image) => image.id === settings.wallpaper.activeId) ?? null
@@ -76,8 +100,10 @@ function snapshot(settings, patch = {}) {
     scheme: 'light',
     layers: { a: { url: null, opacity: 0 }, b: { url: null, opacity: 0 } },
     activeImage,
+    activeVideoSrc: activeImage?.media === 'video' ? activeImage.src : null,
     wallpaperActive: settings.wallpaper.enabled && activeImage !== null,
     importing: null,
+    transcode: null,
     notice: null,
     ...patch,
   }
@@ -189,6 +215,35 @@ const scenarios = [
     excludes: ['dswp-themeGrid', 'dswp-empty'],
     textKeys: ['advanced.heading', 'advanced.overrideEnable', 'advanced.custom'],
   },
+  {
+    name: 'wallpaper tab / active video / optimizing',
+    state: snapshot(settingsWith({
+      tab: 'wallpaper',
+      wallpaper: {
+        enabled: true,
+        activeId: 'v',
+        video: { playbackRate: 1.5, maxResolution: 720, maxFps: 24 },
+      },
+    }), {
+      images: [...sampleImages, sampleVideo],
+      transcode: { imageId: 'v', key: '720|24', progress: 0.42 },
+    }),
+    includes: [
+      'dswp-pvVideoBadge',
+      'dswp-thumbMediaBadge',
+      'dswp-progressTrack',
+      'aria-valuenow="42"',
+      'value="1.5"',
+    ],
+    excludes: ['dswp-pvWallpaper', 'dswp-empty'],
+    textKeys: [
+      'wallpaper.videoHeading',
+      'wallpaper.videoDesc',
+      'wallpaper.videoSpeedLabel',
+      'wallpaper.videoQualityHint',
+      'wallpaper.cancelOptimize',
+    ],
+  },
 ]
 
 const manyImages = Array.from({ length: 30 }, (_, index) => ({
@@ -255,6 +310,14 @@ try {
     assert.ok(active.includes('data-dsh-wallpaper="glass"'), `${locale}: glass stylesheet absent when active`)
     assert.ok(active.includes('body::before'), `${locale}: wallpaper layer CSS absent`)
     assert.ok(active.includes('[data-composer-card]'), `${locale}: composer material CSS absent`)
+
+    const videoSnapshot = snapshot(settingsWith({
+      wallpaper: { enabled: true, activeId: 'v' },
+    }), { images: [sampleVideo] })
+    const videoHost = renderToStaticMarkup(React.createElement(WallpaperHost, { store: storeFor(videoSnapshot) }))
+    assert.ok(videoHost.includes('data-dsh-wallpaper="glass"'), `${locale}: glass stylesheet absent for a video`)
+    assert.ok(videoHost.includes('.dswp-videoLayer'), `${locale}: video layer CSS absent`)
+
     assert.deepEqual([...missing], [], `${locale}: missing translation keys in host`)
     assert.ok(GLASS_CSS.includes('backdrop-filter'), 'glass stylesheet should contain real blur rules')
   }

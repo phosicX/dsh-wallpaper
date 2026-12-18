@@ -74,6 +74,10 @@ export async function listRecords() {
   return withStore('readonly', (store) => requestResult(store.getAll()))
 }
 
+export async function getRecord(id) {
+  return withStore('readonly', (store) => requestResult(store.get(id)))
+}
+
 export async function putRecord(record) {
   return withStore('readwrite', (store) => requestResult(store.put(record)))
 }

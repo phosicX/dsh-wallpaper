@@ -27,12 +27,23 @@ import {
   FIT_VALUES,
   SLIDESHOW_INTERVALS,
   UI_TABS,
+  VIDEO_FPS_LIMITS,
+  VIDEO_RATE_RANGE,
+  VIDEO_RESOLUTIONS,
   WallpaperStore,
   defaultSettings,
   normalizeSettings,
 } from '../src/client/store.js'
 import { THEME_LAYER_SOURCE, buildThemeOverrides } from '../src/client/tokens.js'
 import { APP_CSS, GLASS_CSS } from '../src/client/styles.js'
+import {
+  chooseVideoBitrate,
+  chooseVideoSize,
+  hasMatchingOptimizedCopy,
+  resolveVideoSrc,
+  videoOptimizationApplies,
+  videoQualityKey,
+} from '../src/client/video.js'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
@@ -47,8 +58,8 @@ assert.equal(pkg.dsh.client.immediately, true)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.equal(pkg.main, './index.js')
 assert.equal(pkg.exports['./client'], './lib/client.js')
-assert.equal(pkg.engines.dsh, '^0.3.0-rc.2')
-for (const required of ['index.js', 'cordis.patch.yml', 'icon.svg', 'lib/client.js', 'locale/en.json', 'locale/zh.json']) {
+assert.equal(pkg.engines.dsh, '^0.3.0-rc.3')
+for (const required of ['index.js', 'cordis.patch.yml', 'icon.svg', 'lib/client.js', 'locale/en.json', 'locale/zh.json', 'CHANGELOG.md']) {
   assert.ok(exists(required), `missing resource: ${required}`)
 }
 assert.ok(!exists('docs/DETAIL.md'), 'detail document should not be declared when absent')
@@ -95,6 +106,16 @@ for (const mode of [...EFFECT_MODES, 'solid']) {
 }
 for (const fit of FIT_VALUES) assert.ok(`wallpaper.fit.${fit}` in zh)
 for (const seconds of SLIDESHOW_INTERVALS) assert.ok(`wallpaper.interval.${seconds}` in zh)
+assert.ok('wallpaper.videoResolution.original' in zh)
+for (const resolution of VIDEO_RESOLUTIONS) {
+  assert.ok(`wallpaper.videoResolution.${resolution}` in zh)
+  assert.ok(`wallpaper.videoResolution.${resolution}` in en)
+}
+assert.ok('wallpaper.videoFps.original' in zh)
+for (const fps of VIDEO_FPS_LIMITS) {
+  assert.ok(`wallpaper.videoFps.${fps}` in zh)
+  assert.ok(`wallpaper.videoFps.${fps}` in en)
+}
 for (const component of COMPONENT_IDS) {
   assert.ok(`advanced.component.${component}` in zh)
   assert.ok(`advanced.componentDesc.${component}` in zh)
@@ -158,6 +179,56 @@ for (const tab of UI_TABS) {
   assert.equal(normalizeSettings({ ui: { tab } }).ui.tab, tab)
 }
 
+// Video playback settings normalize to supported steps/values.
+assert.deepEqual(normalizeSettings(defaultSettings()).wallpaper.video, {
+  playbackRate: 1,
+  maxResolution: 0,
+  maxFps: 0,
+})
+assert.deepEqual(normalizeSettings({
+  wallpaper: { video: { playbackRate: 99, maxResolution: 123, maxFps: 24 } },
+}).wallpaper.video, {
+  playbackRate: VIDEO_RATE_RANGE.max,
+  maxResolution: 0,
+  maxFps: 24,
+})
+assert.equal(normalizeSettings({
+  wallpaper: { video: { playbackRate: 0.01, maxResolution: 720, maxFps: 999 } },
+}).wallpaper.video.playbackRate, VIDEO_RATE_RANGE.min)
+assert.equal(normalizeSettings({
+  wallpaper: { video: { maxFps: '30' } },
+}).wallpaper.video.maxFps, 30)
+assert.equal(normalizeSettings({
+  wallpaper: { video: { playbackRate: 1.03 } },
+}).wallpaper.video.playbackRate, 1.05)
+
+// Resolution/quality helpers never upscale and match only the selected key.
+assert.deepEqual(chooseVideoSize(3840, 2160, 720), { width: 1280, height: 720, scaled: true })
+assert.deepEqual(chooseVideoSize(1080, 1920, 720), { width: 720, height: 1280, scaled: true })
+assert.deepEqual(chooseVideoSize(640, 360, 1080), { width: 640, height: 360, scaled: false })
+assert.deepEqual(chooseVideoSize(641, 361, 0), { width: 640, height: 360, scaled: false })
+assert.deepEqual(chooseVideoSize(1001, 1001, 480), { width: 480, height: 480, scaled: true })
+assert.ok(chooseVideoBitrate(1280, 720, 24) < chooseVideoBitrate(1920, 1080, 30))
+assert.equal(videoQualityKey({ maxResolution: 720, maxFps: 24 }), '720|24')
+const optimizedImage = {
+  id: 'v',
+  media: 'video',
+  src: 'blob:original',
+  optimizedSrc: 'blob:optimized',
+  optimized: { width: 1280, height: 720, maxResolution: 720, maxFps: 24 },
+}
+assert.equal(resolveVideoSrc(optimizedImage, { maxResolution: 720, maxFps: 24 }), 'blob:optimized')
+assert.equal(resolveVideoSrc(optimizedImage, { maxResolution: 480, maxFps: 24 }), 'blob:original')
+assert.equal(resolveVideoSrc(optimizedImage, { maxResolution: 0, maxFps: 0 }), 'blob:original')
+assert.equal(hasMatchingOptimizedCopy(optimizedImage, { maxResolution: 720, maxFps: 24 }), true)
+assert.equal(hasMatchingOptimizedCopy(optimizedImage, { maxResolution: 720, maxFps: 30 }), false)
+assert.equal(videoOptimizationApplies({ media: 'video', kind: 'file', width: 1280, height: 720 },
+  { maxResolution: 1080, maxFps: 0 }), false, '1080p on a 720p source is a no-op')
+assert.equal(videoOptimizationApplies({ media: 'video', kind: 'file', width: 1280, height: 720 },
+  { maxResolution: 0, maxFps: 24 }), true)
+assert.equal(videoOptimizationApplies({ media: 'video', kind: 'url', width: 1280, height: 720 },
+  { maxResolution: 720, maxFps: 24 }), false, 'URL videos are never re-encoded')
+
 for (const id of COMPONENT_IDS) {
   for (const mode of [...EFFECT_MODES, 'solid']) {
     const surface = resolveSurface('light', PRESETS[0].light, { ...resolveEffect(settings, id), mode }, id)
@@ -195,7 +266,7 @@ assert.equal(THEME_LAYER_SOURCE, 'dsh-wallpaper')
 assert.equal(layer['--dsw-alias-bg-base'].light, 'transparent')
 assert.equal(layer['--dsw-alias-bg-base'].dark, 'transparent')
 for (const token of [
-  '--dswp-layer-a', '--dswp-layer-b', '--dswp-backdrop', '--dswp-transition',
+  '--dswp-layer-a', '--dswp-layer-b', '--dswp-backdrop', '--dswp-transition', '--dswp-video-fit',
   '--dsw-menu-surface-fill', '--dsw-menu-backdrop-filter', '--dsw-mask-blur',
   ...COMPONENT_IDS.flatMap((id) => [`--dswp-${id}-bg`, `--dswp-${id}-filter`, `--dswp-${id}-shadow`]),
 ]) {
@@ -240,6 +311,14 @@ function assertBalancedCss(css, name) {
 }
 assert.ok(APP_CSS.includes('.dswp-page') && APP_CSS.includes('.dswp-tabs') && APP_CSS.includes('.dswp-tabPanel'))
 assert.ok(GLASS_CSS.includes('body::before') && GLASS_CSS.includes('[data-composer-card]'))
+assert.ok(GLASS_CSS.includes('.dswp-videoLayer'), 'global styles must include the video wallpaper layer')
+// Layer order inside body's stacking context must be: image/poster layers
+// (-3) < video (-2) < panel material pseudo-elements (-1). A video at -1
+// would paint over every panel material because it appears later in the DOM.
+assert.match(GLASS_CSS, /body::before,\s*body::after\s*\{[^}]*z-index:\s*-3;/s,
+  'image/poster wallpaper layers must sit below the video layer')
+assert.match(GLASS_CSS, /\.dswp-videoLayer\s*\{[^}]*z-index:\s*-2;/s,
+  'video layer must sit below panel materials (-1), not compete with them')
 assertBalancedCss(APP_CSS, 'APP_CSS')
 assertBalancedCss(GLASS_CSS, 'GLASS_CSS')
 assert.match(GLASS_CSS, /\[data-sidebar-right-panel="fullscreen"\]\s*\{[^}]*isolation:\s*isolate;[^}]*z-index:\s*40/s)
@@ -424,6 +503,46 @@ try {
 } finally {
   globalThis.Image = originalImage
 }
+
+// Video settings and URL videos participate in the same active-wallpaper
+// pipeline; URL videos are intentionally not re-encoded.
+const videoUrl = {
+  id: 'v',
+  name: 'clip.mp4',
+  path: 'https://example.com/clip.mp4',
+  kind: 'url',
+  media: 'video',
+  duration: 12,
+  size: 0,
+  width: 1920,
+  height: 1080,
+  addedAt: 10,
+  src: 'https://example.com/clip.mp4',
+  thumbSrc: null,
+  optimizedSrc: null,
+  optimized: null,
+}
+store.setImages([...sampleImages, videoUrl], {}, null)
+store.setSlideshow({ enabled: false })
+store.setActiveImage('v')
+state = store.getSnapshot()
+assert.equal(state.activeImage.media, 'video')
+assert.equal(state.activeVideoSrc, 'https://example.com/clip.mp4')
+assert.equal(state.settings.wallpaper.video.maxResolution, 0)
+store.setVideoPlaybackRate(1.75)
+assert.equal(store.getSnapshot().settings.wallpaper.video.playbackRate, 1.75)
+store.setVideoQuality({ maxResolution: 720, maxFps: 24 })
+await new Promise((resolve) => setTimeout(resolve, 0))
+state = store.getSnapshot()
+assert.equal(state.settings.wallpaper.video.maxResolution, 720)
+assert.equal(state.settings.wallpaper.video.maxFps, 24)
+assert.equal(state.transcode, null, 'a video URL must not start local re-encoding')
+assert.equal(state.wallpaperActive, true)
+store.setVideoQuality({ maxResolution: 123 })
+assert.equal(store.getSnapshot().settings.wallpaper.video.maxResolution, 720)
+store.setVideoQuality({ maxResolution: 0, maxFps: 0 })
+assert.equal(store.getSnapshot().settings.wallpaper.video.maxResolution, 0)
+assert.equal(store.getSnapshot().settings.wallpaper.video.maxFps, 0)
 store.dispose()
 
 /* ---------- built bundle ---------- */
@@ -452,6 +571,8 @@ assert.deepEqual(Array.from(exports.inject), ['slots', 'theme', 'locale'])
 assert.ok(bundle.includes('settings.section.icon'), 'bundle must register the settings rail icon')
 assert.ok(bundle.includes('dsh-wallpaper-host'), 'bundle must register the always-on style host')
 assert.ok(bundle.includes('--dswp-header-h'), 'host must publish the conversation header height')
+assert.ok(bundle.includes('.dswp-videoLayer'), 'bundle must include the video wallpaper layer styles')
+assert.ok(bundle.includes('MediaRecorder'), 'bundle must include the local video re-encoder')
 const iconSource = read('src/client/ui/icon.js')
 assert.ok(iconSource.includes('currentColor'), 'settings rail icon must inherit the shell label colour')
 assert.ok(!/['"]#[0-9a-f]{3,8}['"]/i.test(iconSource), 'settings rail icon must not hardcode colours')

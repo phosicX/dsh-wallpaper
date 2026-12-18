@@ -13,11 +13,17 @@ import {
   BRIGHTNESS_RANGE,
   FIT_VALUES,
   GALLERY_PAGE_SIZE,
+  MAX_FILE_BYTES,
   MAX_IMAGES,
+  MAX_VIDEO_BYTES,
   SLIDESHOW_INTERVALS,
   TRANSITION_RANGE,
   UI_TABS,
+  VIDEO_FPS_LIMITS,
+  VIDEO_RATE_RANGE,
+  VIDEO_RESOLUTIONS,
 } from '../store.js'
+import { hasMatchingOptimizedCopy, videoOptimizationApplies } from '../video.js'
 import { ColorField, ConfirmButton, RangeField, RemoveButton, Segmented, Switch, ThumbImage } from './controls.js'
 import { h } from './helpers.js'
 import { PreviewStage } from './preview.js'
@@ -25,7 +31,15 @@ import { PreviewStage } from './preview.js'
 const { useEffect, useId, useRef, useState, useSyncExternalStore } = React
 const THEME_FIELDS = ['bg', 'surface', 'sidebar', 'text', 'accent']
 const COMPONENT_MODE_OPTIONS = ['solid', 'none', 'frosted', 'liquid']
-const SELF_DISMISSING_NOTICES = new Set(['imported', 'urlAdded', 'imagesCleared', 'removed', 'urlExists', 'noImagesFound'])
+const SELF_DISMISSING_NOTICES = new Set([
+  'imported',
+  'urlAdded',
+  'imagesCleared',
+  'removed',
+  'urlExists',
+  'noImagesFound',
+  'optimizeCancelled',
+])
 
 function percent(value) {
   return `${Math.round(value)}%`
@@ -37,6 +51,10 @@ function px(value) {
 
 function ms(value) {
   return `${Math.round(value)} ms`
+}
+
+function rate(value) {
+  return `${Number(Number(value).toFixed(2))}×`
 }
 
 /**
@@ -170,8 +188,19 @@ export function WallpaperPage({ t, close, store }) {
   const themeId = settings.theme.presetId
   const isCustomTheme = themeId === CUSTOM_PRESET_ID
   const slideshow = settings.wallpaper.slideshow
-  const canSlideshow = images.length >= 2
   const activeImage = snapshot.activeImage
+  const videoSettings = settings.wallpaper.video
+  const hasVideos = images.some((image) => image.media === 'video')
+  const activeVideo = activeImage !== null && activeImage.media === 'video'
+  const activeRemoteVideo = activeVideo && activeImage.kind === 'url'
+  const localVideoActive = activeVideo && !activeRemoteVideo
+  const videoNeedsOptimize = localVideoActive
+    && videoOptimizationApplies(activeImage, videoSettings)
+  const videoOptimized = activeVideo && hasMatchingOptimizedCopy(activeImage, videoSettings)
+  const transcode = snapshot.transcode ?? null
+  const optimizingActive = transcode !== null && activeImage !== null && transcode.imageId === activeImage.id
+  const transcodePercent = transcode === null ? 0 : Math.min(100, Math.round((transcode.progress ?? 0) * 100))
+  const canSlideshow = images.length >= 2
   const wallpaperShown = snapshot.wallpaperActive
   const themeLabel = t(`theme.preset.${themeId}.name`)
   const effectLabel = t(`effect.mode.${settings.effect.mode}`)
@@ -337,7 +366,14 @@ export function WallpaperPage({ t, close, store }) {
       'aria-label': t('wallpaper.selectAria', { name: image.name }),
       title: image.path || image.name,
       onClick: () => { store.setActiveImage(image.id) },
-    }, h(ThumbImage, { src: image.thumbSrc ?? image.src, fallback: t('wallpaper.broken') })),
+    },
+    h(ThumbImage, {
+      src: image.thumbSrc ?? (image.media === 'image' ? image.src : null),
+      fallback: image.media === 'video' ? t('wallpaper.videoFallback') : t('wallpaper.broken'),
+    }),
+    image.media === 'video'
+      ? h('span', { className: 'dswp-thumbMediaBadge', 'aria-hidden': true }, t('wallpaper.videoBadge'))
+      : null),
     active ? h('span', { className: 'dswp-thumbBadge' }, t('wallpaper.currentBadge')) : null,
     h(RemoveButton, {
       label: t('wallpaper.removeAria', { name: image.name }),
@@ -405,6 +441,88 @@ export function WallpaperPage({ t, close, store }) {
     ? h('p', { className: 'dswp-previewMeta', role: 'status' }, t('wallpaper.preparingNext'))
     : null
 
+  const transcodeProgress = optimizingActive
+    ? h('div', { className: 'dswp-progress' },
+      h('div', { className: 'dswp-progressHead' },
+        h('span', { className: 'dswp-progressText', role: 'status', 'aria-live': 'polite' },
+          t('wallpaper.optimizing', { percent: transcodePercent })),
+        h('button', {
+          type: 'button',
+          className: 'dswp-btn dswp-btnOutline dswp-btnSmall',
+          onClick: () => { store.cancelTranscode() },
+        }, t('wallpaper.cancelOptimize'))),
+      h('div', {
+        className: 'dswp-progressTrack',
+        role: 'progressbar',
+        'aria-label': t('wallpaper.optimizing', { percent: transcodePercent }),
+        'aria-valuemin': 0,
+        'aria-valuemax': 100,
+        'aria-valuenow': transcodePercent,
+      }, h('span', { className: 'dswp-progressBar', style: { width: `${transcodePercent}%` } })))
+    : null
+
+  const videoControls = hasVideos
+    ? h('div', { className: 'dswp-subsection' },
+      h('h4', { className: 'dswp-subheading' }, t('wallpaper.videoHeading')),
+      h('p', { className: 'dswp-sectionDesc' }, t('wallpaper.videoDesc')),
+      h(RangeField, {
+        label: t('wallpaper.videoSpeedLabel'),
+        value: videoSettings.playbackRate,
+        min: VIDEO_RATE_RANGE.min,
+        max: VIDEO_RATE_RANGE.max,
+        step: VIDEO_RATE_RANGE.step,
+        format: rate,
+        onChange: (value) => { store.setVideoPlaybackRate(value) },
+      }),
+      h('div', { className: 'dswp-row' },
+        h('span', { className: 'dswp-rowLabel' }, t('wallpaper.videoResolutionLabel')),
+        h(Segmented, {
+          value: videoSettings.maxResolution,
+          options: [
+            { value: 0, label: t('wallpaper.videoResolution.original') },
+            ...VIDEO_RESOLUTIONS.map((value) => ({
+              value,
+              label: t(`wallpaper.videoResolution.${value}`),
+            })),
+          ],
+          onChange: (value) => { store.setVideoQuality({ maxResolution: value }) },
+          label: t('wallpaper.videoResolutionLabel'),
+        })),
+      h('div', { className: 'dswp-row' },
+        h('span', { className: 'dswp-rowLabel' }, t('wallpaper.videoFpsLabel')),
+        h(Segmented, {
+          value: videoSettings.maxFps,
+          options: [
+            { value: 0, label: t('wallpaper.videoFps.original') },
+            ...VIDEO_FPS_LIMITS.map((value) => ({
+              value,
+              label: t(`wallpaper.videoFps.${value}`),
+            })),
+          ],
+          onChange: (value) => { store.setVideoQuality({ maxFps: value }) },
+          label: t('wallpaper.videoFpsLabel'),
+        })),
+      h('p', { className: 'dswp-previewMeta' }, t('wallpaper.videoQualityHint')),
+      activeRemoteVideo
+        ? h('p', { className: 'dswp-previewMeta' }, t('wallpaper.videoRemoteHint'))
+        : null,
+      transcodeProgress,
+      videoNeedsOptimize && !videoOptimized && !optimizingActive
+        ? h('div', { className: 'dswp-btnRow' },
+          h('button', {
+            type: 'button',
+            className: 'dswp-btn dswp-btnOutline dswp-btnSmall',
+            onClick: () => { store.optimizeActiveVideo() },
+          }, t('wallpaper.videoOptimize')))
+        : null,
+      videoOptimized
+        ? h('p', { className: 'dswp-previewMeta' }, t('wallpaper.videoOptimized', {
+          width: activeImage.optimized?.width ?? 0,
+          height: activeImage.optimized?.height ?? 0,
+        }))
+        : null)
+    : null
+
   const wallpaperSection = h('section', { className: 'dswp-section' },
     h('div', { className: 'dswp-sectionHead' },
       h('h3', { className: 'dswp-sectionHeading' }, t('wallpaper.heading')),
@@ -421,7 +539,7 @@ export function WallpaperPage({ t, close, store }) {
     h('input', {
       ref: fileInput,
       type: 'file',
-      accept: 'image/*',
+      accept: 'image/*,video/*',
       multiple: true,
       className: 'dswp-hidden',
       tabIndex: -1,
@@ -465,7 +583,11 @@ export function WallpaperPage({ t, close, store }) {
         title: t('wallpaper.clearHint'),
         onConfirm: () => { void store.clearImages() },
       })),
-    h('p', { className: 'dswp-previewMeta' }, t('wallpaper.limitsHint')),
+    h('p', { className: 'dswp-previewMeta' }, t('wallpaper.limitsHint', {
+      imageMax: Math.round(MAX_FILE_BYTES / 1024 / 1024),
+      videoMax: Math.round(MAX_VIDEO_BYTES / 1024 / 1024),
+      max: MAX_IMAGES,
+    })),
     h('div', { className: 'dswp-urlRow' },
       h('input', {
         type: 'url',
@@ -505,6 +627,7 @@ export function WallpaperPage({ t, close, store }) {
         onClick: () => { store.dismissNotice() },
       }, h('span', { 'aria-hidden': true }, '×'))),
     library,
+    videoControls,
     h('div', { className: 'dswp-row' },
       h('div', { className: 'dswp-rowText' },
         h('span', { className: 'dswp-rowLabel' }, t('wallpaper.fitLabel'))),

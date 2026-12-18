@@ -29,6 +29,11 @@ export function PreviewStage({ t, settings, snapshot, scheme }) {
   const palette = resolvePalette(settings.theme.presetId, settings.theme.custom, scheme)
   const image = snapshot.activeImage
   const showWallpaper = settings.wallpaper.enabled && image !== null
+  const previewSrc = image === null
+    ? null
+    : image.media === 'video'
+      ? image.thumbSrc
+      : image.src
   const fit = FIT_STYLE[settings.wallpaper.fit] ?? FIT_STYLE.cover
   const accentFill = ensureContrast(palette.accent, '#ffffff', 4.5)
   const accentText = ensureContrast(palette.accent, palette.surface, 4.5)
@@ -58,15 +63,18 @@ export function PreviewStage({ t, settings, snapshot, scheme }) {
     'aria-hidden': 'true',
   },
   showWallpaper
-    ? h('div', {
+    && typeof previewSrc === 'string' && previewSrc !== '' ? h('div', {
       className: 'dswp-pvWallpaper',
       style: {
-        backgroundImage: cssUrl(image.src),
+        backgroundImage: cssUrl(previewSrc),
         backgroundSize: fit.size,
         backgroundRepeat: fit.repeat,
         filter: `brightness(${settings.wallpaper.brightness})`,
       },
     })
+    : null,
+  showWallpaper && image.media === 'video'
+    ? h('span', { className: 'dswp-pvVideoBadge' }, t('preview.videoBadge'))
     : null,
   h('div', { className: 'dswp-pvLayout' },
     h('div', { className: 'dswp-pvSidebar', style: surfaceStyle('sidebar') },

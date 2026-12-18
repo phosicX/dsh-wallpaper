@@ -157,6 +157,20 @@ export const APP_CSS = `
   background-position: center;
   pointer-events: none;
 }
+.dswp-pvVideoBadge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  font-size: 10px;
+  line-height: 18px;
+  box-shadow: var(--dsw-elevation-soft);
+  pointer-events: none;
+}
 .dswp-pvLayout {
   position: relative;
   z-index: 1;
@@ -726,6 +740,19 @@ export const APP_CSS = `
   outline-offset: 2px;
 }
 .dswp-thumbImage { display: block; width: 100%; height: 100%; object-fit: cover; }
+.dswp-thumbMediaBadge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  font-size: 10px;
+  line-height: 18px;
+  box-shadow: var(--dsw-elevation-soft);
+  pointer-events: none;
+}
 .dswp-thumbFallback {
   display: flex;
   align-items: center;
@@ -876,7 +903,7 @@ export const APP_CSS = `
 /**
  * Global rules active only while the wallpaper and its glass layer are shown.
  * Selectors intentionally rely on the slot anchors and data attributes the
- * installed DSH 0.3.0-rc.2 client renders, never on compiled CSS-module class
+ * installed DSH 0.3.0-rc.3 client renders, never on compiled CSS-module class
  * names.
  */
 export const GLASS_CSS = `
@@ -890,7 +917,10 @@ body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: -2;
+  /* Keep the CSS image/poster layers below the video layer (-2) and below
+     every panel material layer (-1). Painting order inside body's stacking
+     context follows z-index before DOM order. */
+  z-index: -3;
   background-position: center center;
   background-repeat: var(--dswp-wallpaper-repeat, no-repeat);
   background-size: var(--dswp-wallpaper-size, cover);
@@ -901,6 +931,26 @@ body::after {
 }
 body::before { background-image: var(--dswp-layer-a, none); opacity: var(--dswp-layer-a-o, 0); }
 body::after { background-image: var(--dswp-layer-b, none); opacity: var(--dswp-layer-b-o, 0); }
+
+/* A video wallpaper is a real <video> child of <body>: it sits above the CSS
+   poster layers (-3) but below the panel material layers (-1) inside #root.
+   It must not use -1 itself: those material layers are also -1 and, because
+   this video element comes later in DOM order, it would paint over them and
+   make every panel look completely transparent. Old layers fade out and are
+   removed by the host; pointer events stay with the interface. */
+.dswp-videoLayer {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--dswp-video-fit, cover);
+  object-position: center center;
+  opacity: 0;
+  pointer-events: none;
+  filter: var(--dswp-wallpaper-filter, none);
+  transition: opacity var(--dswp-transition, 900ms) ease;
+}
 
 #root div:has(> [data-shell-overlay]) { background: transparent !important; }
 
@@ -1056,6 +1106,7 @@ html[data-windows-titlebar] #root div:has(> [data-shell-overlay])::before {
 
 @media (prefers-reduced-motion: reduce) {
   body::before,
-  body::after { transition-duration: 0s !important; }
+  body::after,
+  .dswp-videoLayer { transition-duration: 0s !important; }
 }
 `

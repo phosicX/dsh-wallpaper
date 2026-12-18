@@ -169,7 +169,7 @@ export function ConfirmButton({ label, confirmLabel, onConfirm, disabled = false
 export function ThumbImage({ src, fallback }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => { setFailed(false) }, [src])
-  if (failed) {
+  if (failed || typeof src !== 'string' || src === '') {
     return h('span', { className: 'dswp-thumbFallback' }, fallback)
   }
   return h('img', {
