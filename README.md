@@ -7,10 +7,26 @@
 - 插件包名：`dsh-wallpaper`
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## 功能概览
+## 插件预览
+<center>主页深/浅模式</center>
+
+---
+![主页](docs/images/home-bg.png)
+
+<center>设置页面</center>
+
+|  |  | 
+| :-----: | :-----: |
+| ![主题](docs/images/setting-theme.png) | ![壁纸](docs/images/setting-bg.png) | 
+| 主题 | 壁纸 | 
+| ![背景效果](docs/images/setting-bg-effect.png) | ![主题](docs/images/setting-advance.png) | 
+| 背景效果| 高级 | 
+
+
+## 功能概述
 
 - **主题**：8 套预置配色 + 自定义配色，浅色 / 深色独立，实时预览，正文对比度提示。
-- **壁纸**：本地图片 / 视频、文件夹、图片 / 视频 URL；缩略图网格、导入进度与取消。
+- **壁纸**：本地图片 / 视频、文件夹、图片 / 视频 URL；缩略图网格、导入进度与取消（无内置壁纸）。
 - **视频播放**：循环、静音、自动播放；支持 **0.25×–3×** 倍速；参与轮播；窗口隐藏时暂停。
 - **分辨率 / 帧率**：原始 / 1080p / 720p / 480p，帧率原始 / ≤30 / ≤24 / ≤15 fps。选择较低上限时，为当前本地视频生成一份**保留原视频**的优化副本；有进度、可取消，重新加载后复用。视频 URL 不转码。
 - **轮播**：10 秒–1 小时，随机顺序，手动「下一张」，淡入淡出，过渡 200–2000 ms。
@@ -25,8 +41,6 @@
 1. 打开 DSH 的 **设置 → 插件**。
 2. 选择 **添加插件**，填入本目录的绝对路径（包含 `package.json`）。
 3. 启用后按提示重载 DSH，打开 **设置 → 壁纸与主题**。
-
-命令行安装与其他安装细节见 [tmp/show_user.md](tmp/show_user.md#安装补充)。
 
 ## 使用
 
@@ -43,7 +57,6 @@
 - 视频 URL 受跨域限制，可能无法生成缩略图或优化副本；需要登录或防盗链的地址可能无法播放。
 - 本地媒体与设置仅保存在当前浏览器 / 设备，不会跨设备同步。
 - 请勿同时启用其他壁纸 / 背景插件，否则背景层与设置页可能互相覆盖。
-- 完整限制、技术说明与验证记录见 [tmp/show_user.md](tmp/show_user.md)。
 
 ## 开发
 
@@ -53,7 +66,7 @@ npm run build    # 重新生成 lib/client.js
 npm run check    # 静态校验 + 中文 / 英文渲染冒烟
 ```
 
-`npm run build` 与 `npm run check` 不会启动 DSH、不会写入 profile。修改指引、目录结构、完整技术说明与验证记录见 [tmp/show_user.md](tmp/show_user.md)。
+`npm run build` 与 `npm run check` 不会启动 DSH、不会写入 profile。
 
 ## 许可
 
