@@ -1,6 +1,6 @@
 {
   "name": "dsh-wallpaper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Pure-color theme presets and image or video wallpapers with frosted and liquid glass surfaces for DeepSeek Harness.",
   "type": "module",
@@ -38,7 +38,7 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.3"
+    "dsh": "^0.4.0-rc.1"
   },
   "scripts": {
     "build": "node scripts/build.mjs",

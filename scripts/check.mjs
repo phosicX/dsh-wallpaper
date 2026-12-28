@@ -58,7 +58,7 @@ assert.equal(pkg.dsh.client.immediately, true)
 assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
 assert.equal(pkg.main, './index.js')
 assert.equal(pkg.exports['./client'], './lib/client.js')
-assert.equal(pkg.engines.dsh, '^0.3.0-rc.3')
+assert.equal(pkg.engines.dsh, '^0.4.0-rc.1')
 for (const required of ['index.js', 'cordis.patch.yml', 'icon.svg', 'lib/client.js', 'locale/en.json', 'locale/zh.json', 'CHANGELOG.md']) {
   assert.ok(exists(required), `missing resource: ${required}`)
 }

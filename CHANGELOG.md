@@ -2,6 +2,17 @@
 
 本文件记录 `dsh-wallpaper` 的版本变更。
 
+## v0.2.1 — 2026-12-28
+
+### 修复
+
+- 适配 DSH `0.4.0-rc.1`：`engines.dsh` 从 `^0.3.0-rc.3` 更新为 `^0.4.0-rc.1`，修复插件管理器将插件判为 `incompatible-version` 并禁用的问题。
+- 核对 0.3 → 0.4 升级说明后确认，本插件使用的 `slots`、`theme.overrideTokens/getTheme`、`locale.register/bind` 以及 `shell.overlay`、`settings.section`、`settings.section.icon` 插槽接口均未变化；本次只调整兼容性声明与文档，没有新增功能。
+
+### 兼容性
+
+- 插件版本：`0.2.1`；适配 DSH `0.4.0-rc.1`。
+
 ## v0.2.0 — 2026-12-18
 
 ### 新增

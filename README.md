@@ -2,7 +2,7 @@
 
 为 DeepSeek Harness（DSH）提供**纯色主题**与**图片 / 视频壁纸**的客户端插件。主题、壁纸和玻璃效果均通过公开的 Client 扩展点实现，不改官方主题，也不接管官方设置里的明暗模式。
 
-- 适配版本：DSH `0.3.0-rc.3` / `0.3.0-rc.4`（`engines.dsh: ^0.3.0-rc.3`；rc.4 下正常使用，无需改动）
+- 适配版本：DSH `0.4.0-rc.1`（`engines.dsh: ^0.4.0-rc.1`）
 - 入口：**设置 → 壁纸与主题**
 - 插件包名：`dsh-wallpaper`
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
